@@ -18,6 +18,7 @@ public sealed class DownloadService
     private readonly DownloadPolicy _policy;
     private readonly Dispatcher _dispatcher;
     private readonly bool _persistHistory;
+    private readonly object _historyWriteLock = new();
     private readonly Dictionary<Guid, CoreWebView2DownloadOperation> _operations = [];
     private readonly Dictionary<Guid, long> _lastBytes = [];
     private readonly Dictionary<Guid, DateTimeOffset> _lastSamples = [];
@@ -55,6 +56,9 @@ public sealed class DownloadService
 
     public bool HasActiveExternalDownloads => _externalProcesses.Count > 0;
 
+    internal bool HasActiveExternalDownloadsForWindow(Guid ownerWindowId)
+        => Items.Any(item => item.OwnerWindowId == ownerWindowId && _externalProcesses.ContainsKey(item.Id));
+
     internal bool IsHistoryPersisted => Volatile.Read(ref _persistedHistorySaveVersion)
         >= Volatile.Read(ref _historySaveVersion);
 
@@ -71,11 +75,13 @@ public sealed class DownloadService
         CoreWebView2DownloadOperation operation,
         string filePath,
         DownloadSafetyResult safety,
-        string? containerProfileId = null)
+        string? containerProfileId = null,
+        Guid? ownerWindowId = null)
     {
         var item = new DownloadItem
         {
             SourceUrl = operation.Uri,
+            OwnerWindowId = ownerWindowId,
             ContainerProfileId = ContainerProfile.NormalizeId(containerProfileId),
             FileName = Path.GetFileName(filePath),
             FilePath = filePath,
@@ -112,11 +118,13 @@ public sealed class DownloadService
         DownloadFileKind kind,
         string detailText,
         string externalToolName = "",
-        string? containerProfileId = null)
+        string? containerProfileId = null,
+        Guid? ownerWindowId = null)
     {
         var item = new DownloadItem
         {
             SourceUrl = sourceUrl,
+            OwnerWindowId = ownerWindowId,
             ContainerProfileId = ContainerProfile.NormalizeId(containerProfileId),
             FileName = displayName,
             FilePath = initialPath,
@@ -280,14 +288,20 @@ public sealed class DownloadService
         return StopActiveExternalDownloadsForShutdownAsync(ExternalShutdownCompletionTimeout);
     }
 
-    internal async Task<bool> StopActiveExternalDownloadsForShutdownAsync(TimeSpan completionTimeout)
+    internal Task<bool> StopActiveExternalDownloadsForShutdownAsync(Guid ownerWindowId)
+        => StopActiveExternalDownloadsForShutdownAsync(ExternalShutdownCompletionTimeout, ownerWindowId);
+
+    internal async Task<bool> StopActiveExternalDownloadsForShutdownAsync(
+        TimeSpan completionTimeout, Guid? ownerWindowId = null)
     {
         if (completionTimeout <= TimeSpan.Zero)
         {
             throw new ArgumentOutOfRangeException(nameof(completionTimeout));
         }
 
-        var pendingProcesses = _externalProcesses.ToArray();
+        var ownedItems = ownerWindowId is null ? null
+            : Items.Where(item => item.OwnerWindowId == ownerWindowId).Select(static item => item.Id).ToHashSet();
+        var pendingProcesses = _externalProcesses.Where(pair => ownedItems is null || ownedItems.Contains(pair.Key)).ToArray();
         if (pendingProcesses.Length == 0)
         {
             return true;
@@ -439,8 +453,7 @@ public sealed class DownloadService
         try
         {
             TrimHistoryIfNeeded();
-            _store.Save(Items.Select(static item => item.ToHistoryEntry()));
-            MarkHistorySavePersisted(saveVersion);
+            PersistHistorySnapshot(Items.Select(static item => item.ToHistoryEntry()).ToList(), saveVersion);
         }
         catch (UnauthorizedAccessException)
         {
@@ -462,23 +475,21 @@ public sealed class DownloadService
         }
 
         var snapshot = Items.Select(static item => item.ToHistoryEntry()).ToList();
-        return () =>
-        {
-            _store.Save(snapshot);
-            MarkHistorySavePersisted(saveVersion);
-        };
+        return () => PersistHistorySnapshot(snapshot, saveVersion);
     }
 
-    private void MarkHistorySavePersisted(long saveVersion)
+    private void PersistHistorySnapshot(IReadOnlyList<DownloadHistoryEntry> snapshot, long saveVersion)
     {
-        while (true)
+        lock (_historyWriteLock)
         {
-            var persisted = Volatile.Read(ref _persistedHistorySaveVersion);
-            if (persisted >= saveVersion
-                || Interlocked.CompareExchange(ref _persistedHistorySaveVersion, saveVersion, persisted) == persisted)
+            // 終了待ちの古いスナップショットで、後から完了した保存を上書きしない。
+            if (_persistedHistorySaveVersion >= saveVersion)
             {
                 return;
             }
+
+            _store.Save(snapshot);
+            Volatile.Write(ref _persistedHistorySaveVersion, saveVersion);
         }
     }
 

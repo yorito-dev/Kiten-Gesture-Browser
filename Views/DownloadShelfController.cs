@@ -27,8 +27,9 @@ internal sealed class DownloadShelfController : IDisposable
     private readonly DownloadShelfElements _elements;
     private readonly Func<DownloadSettings> _getSettings;
     private readonly Action<Action> _queueUiUpdate;
+    private readonly Guid? _ownerWindowId;
     private readonly HashSet<DownloadItem> _subscribedItems = [];
-    private ICollectionView? _downloadItemsView;
+    private ListCollectionView? _downloadItemsView;
     private CancellationTokenSource? _availabilityCancellation;
     private bool _initialized;
     private bool _disposed;
@@ -37,12 +38,14 @@ internal sealed class DownloadShelfController : IDisposable
         DownloadService downloadService,
         DownloadShelfElements elements,
         Func<DownloadSettings> getSettings,
-        Action<Action> queueUiUpdate)
+        Action<Action> queueUiUpdate,
+        Guid? ownerWindowId = null)
     {
         _downloadService = downloadService;
         _elements = elements;
         _getSettings = getSettings;
         _queueUiUpdate = queueUiUpdate;
+        _ownerWindowId = ownerWindowId;
     }
 
     internal void Initialize()
@@ -74,7 +77,7 @@ internal sealed class DownloadShelfController : IDisposable
         };
         _elements.DownloadStateFilterBox.SelectedValue = "all";
 
-        _downloadItemsView = CollectionViewSource.GetDefaultView(_downloadService.Items);
+        _downloadItemsView = new ListCollectionView(_downloadService.Items);
         _downloadItemsView.Filter = FilterDownloadItem;
         _elements.DownloadList.ItemsSource = _downloadItemsView;
         foreach (var item in _downloadService.Items)
@@ -268,7 +271,7 @@ internal sealed class DownloadShelfController : IDisposable
 
     private void ItemFinished(DownloadItem item)
     {
-        if (_disposed) return;
+        if (_disposed || item.OwnerWindowId != _ownerWindowId) return;
         _queueUiUpdate(() =>
         {
             if (_disposed) return;
@@ -290,6 +293,7 @@ internal sealed class DownloadShelfController : IDisposable
         _subscribedItems.Clear();
         if (_downloadItemsView is not null) _downloadItemsView.Filter = null;
         _elements.DownloadList.ItemsSource = null;
+        _downloadItemsView?.DetachFromSourceCollection();
         _downloadItemsView = null;
         _elements.DownloadShelfPopup.IsOpen = false;
         _elements.DownloadsButtonProgress.IsIndeterminate = false;

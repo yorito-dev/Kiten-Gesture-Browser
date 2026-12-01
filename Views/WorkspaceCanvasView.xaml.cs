@@ -922,7 +922,9 @@ public partial class WorkspaceCanvasView : UserControl, IDisposable
     {
         if (e.Data.GetDataPresent(WorkspaceCardDragPayload.DataFormat))
         {
-            return DragDropEffects.Move;
+            return (e.AllowedEffects & DragDropEffects.Move) != 0
+                ? DragDropEffects.Move
+                : e.AllowedEffects & DragDropEffects.Copy;
         }
 
         return e.Data.GetDataPresent(DataFormats.FileDrop)
@@ -1337,8 +1339,10 @@ public partial class WorkspaceCanvasView : UserControl, IDisposable
         }
 
         SetDragGuideState(isVisible: false);
-        var data = new DataObject();
-        data.SetData(WorkspaceCardDragPayload.DataFormat, payload);
+        var data = CreateWorkspaceCardDragData(
+            payload,
+            _draggingItems.Any(static item => item.IsShellItemMissing),
+            out var allowedEffects);
         WorkspaceCardDragPreviewWindow? dragPreview = null;
         GiveFeedbackEventHandler? updatePreview = null;
         var previousOverrideCursor = Mouse.OverrideCursor;
@@ -1351,15 +1355,18 @@ public partial class WorkspaceCanvasView : UserControl, IDisposable
                 updatePreview = (_, feedback) =>
                 {
                     dragPreview.UpdatePosition();
-                    feedback.UseDefaultCursors = false;
+                    feedback.UseDefaultCursors = allowedEffects == DragDropEffects.Copy;
                     feedback.Handled = true;
                 };
                 dragSource.GiveFeedback += updatePreview;
                 dragPreview.ShowWithoutActivation();
-                Mouse.OverrideCursor = Cursors.None;
+                if (allowedEffects == DragDropEffects.Move)
+                {
+                    Mouse.OverrideCursor = Cursors.None;
+                }
             }
 
-            result = DragDrop.DoDragDrop(dragSource, data, DragDropEffects.Move);
+            result = DragDrop.DoDragDrop(dragSource, data, allowedEffects);
         }
         finally
         {
@@ -1379,10 +1386,47 @@ public partial class WorkspaceCanvasView : UserControl, IDisposable
             }
         }
 
-        if (result == DragDropEffects.None && IsCursorOutsideApplicationWindows())
+        if (result == DragDropEffects.None
+            && payload.Roots.Any(static root => root.Item is not ShellItem)
+            && IsCursorOutsideApplicationWindows())
         {
             ConfirmAndDeleteDraggedItems(payload);
         }
+    }
+
+    internal static DataObject CreateWorkspaceCardDragData(
+        WorkspaceCardDragPayload payload,
+        bool hasMissingShellItem,
+        out DragDropEffects allowedEffects)
+    {
+        var data = new DataObject();
+        data.SetData(WorkspaceCardDragPayload.DataFormat, payload, autoConvert: false);
+        allowedEffects = DragDropEffects.Move;
+        if (hasMissingShellItem)
+        {
+            return data;
+        }
+
+        // 実ファイルの参照だけを渡す。論理フォルダーの配下はドロップ先へ渡さない。
+        var paths = new List<string>(payload.Roots.Count);
+        foreach (var root in payload.Roots)
+        {
+            if (root.Item is not ShellItem { TargetPath: { } path } || !Path.IsPathFullyQualified(path))
+            {
+                return data;
+            }
+
+            paths.Add(path);
+        }
+
+        if (paths.Count > 0)
+        {
+            data.SetData(DataFormats.FileDrop, paths.Distinct(StringComparer.OrdinalIgnoreCase).ToArray(), autoConvert: false);
+            // 内部ではカードを移動するが、Windowsへ実ファイルの移動は許可しない。
+            allowedEffects = DragDropEffects.Copy;
+        }
+
+        return data;
     }
 
     private void RestoreDraggedItemsToStartPoints()

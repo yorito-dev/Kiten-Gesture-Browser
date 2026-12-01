@@ -369,7 +369,8 @@ public sealed class SitePrivacyTests
         Assert.Contains("TryDetach(() => Core.PermissionRequested -= PermissionRequested);", mainWindow);
         Assert.Contains("Core.ScreenCaptureStarting += ScreenCaptureStarting;", mainWindow);
         Assert.Contains("TryDetach(() => Core.ScreenCaptureStarting -= ScreenCaptureStarting);", mainWindow);
-        Assert.Contains("persistHistory: !_isPrivateWindow", mainWindow);
+        Assert.Contains("GetDownloadService(_isPrivateWindow)", mainWindow);
+        Assert.Contains("? new DownloadService(new DownloadStore(), new DownloadPolicy(), Dispatcher, persistHistory: false)", appCode);
         Assert.Contains("if (!_isInitialized || _isPrivateWindow)", mainWindow);
         Assert.Contains("HandleAutomaticPopup(tab, args.Uri);", mainWindow);
         Assert.Contains("isPrivateWindow: true", privacyCode);

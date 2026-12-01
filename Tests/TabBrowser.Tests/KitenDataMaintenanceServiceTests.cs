@@ -387,15 +387,17 @@ public sealed class KitenDataMaintenanceServiceTests
             && item.GetProperty("present").GetBoolean());
     }
 
-    [Fact]
-    public void BackupAcceptsUtf8BomInReleaseInformation()
+    [Theory]
+    [InlineData("0.1.0-preview.4", "0.1.0-preview.4")]
+    [InlineData("personal-stable", "未取得")]
+    public void BackupAcceptsUtf8BomInReleaseInformation(string version, string expectedPublicVersion)
     {
         using var environment = new TestEnvironment();
         var releaseInformationPath = Path.Combine(environment.BasePath, "release-info.json");
         const string sourceCommit = "0123456789abcdef0123456789abcdef01234567";
         File.WriteAllText(
             releaseInformationPath,
-            $"{{\"version\":\"0.1.0-preview.4\",\"sourceCommit\":\"{sourceCommit}\"}}",
+            $"{{\"version\":\"{version}\",\"sourceCommit\":\"{sourceCommit}\"}}",
             new UTF8Encoding(true));
         var service = environment.CreateService();
 
@@ -406,7 +408,7 @@ public sealed class KitenDataMaintenanceServiceTests
 
         Assert.True(backup.Succeeded, backup.Message);
         var manifest = ReadManifest(Assert.IsType<string>(backup.OutputPath));
-        Assert.Equal("0.1.0-preview.4", manifest.GetProperty("sourceApplication").GetProperty("publicVersion").GetString());
+        Assert.Equal(expectedPublicVersion, manifest.GetProperty("sourceApplication").GetProperty("publicVersion").GetString());
         Assert.Equal(sourceCommit, manifest.GetProperty("sourceApplication").GetProperty("sourceCommit").GetString());
     }
 

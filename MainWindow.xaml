@@ -2529,14 +2529,18 @@
         </Border>
 
         <Border Grid.Row="2" Padding="8,0,8,0" Background="#0F1115">
-            <Grid>
+            <Grid x:Name="BrowserContentLayout">
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="*" />
+                </Grid.RowDefinitions>
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition x:Name="VerticalTabSidebarColumn" Width="0" />
                     <ColumnDefinition x:Name="VerticalTabResizeColumn" Width="0" />
                     <ColumnDefinition Width="*" />
                 </Grid.ColumnDefinitions>
 
-                <Border x:Name="VerticalTabSidebar" Grid.Column="0" Margin="0,8,0,8" Background="#11141A" BorderBrush="#2A2F3A" BorderThickness="1" Visibility="Collapsed">
+                <Border x:Name="VerticalTabSidebar" Grid.Row="1" Grid.Column="0" Margin="0,8,0,8" Background="#11141A" BorderBrush="#2A2F3A" BorderThickness="1" Visibility="Collapsed">
                     <DockPanel>
                         <Grid DockPanel.Dock="Top" Margin="10,8,10,6">
                             <Grid.ColumnDefinitions>
@@ -2766,8 +2770,8 @@
                         </ListBox>
                     </DockPanel>
                 </Border>
-                <Thumb x:Name="VerticalTabResizeThumb" Grid.Column="1" Margin="0,8,0,8" Cursor="SizeWE" DragCompleted="VerticalTabSidebarResizeThumb_DragCompleted" DragDelta="VerticalTabSidebarResizeThumb_DragDelta" Style="{StaticResource ResizeThumbStyle}" Visibility="Collapsed" />
-                <Grid x:Name="WebHost" Grid.Column="2" Background="#101114" ClipToBounds="True" SizeChanged="WebHost_SizeChanged">
+                <Thumb x:Name="VerticalTabResizeThumb" Grid.Row="1" Grid.Column="1" Margin="0,8,0,8" Cursor="SizeWE" DragCompleted="VerticalTabSidebarResizeThumb_DragCompleted" DragDelta="VerticalTabSidebarResizeThumb_DragDelta" Style="{StaticResource ResizeThumbStyle}" Visibility="Collapsed" />
+                <Grid x:Name="WebHost" Grid.Row="1" Grid.Column="2" Background="#101114" ClipToBounds="True" SizeChanged="WebHost_SizeChanged">
                     <ContentControl x:Name="PlaceholderHost" Panel.ZIndex="0" />
                     <ContentControl x:Name="WorkspaceHost" Panel.ZIndex="2" Background="#101114" Visibility="Hidden" />
                     <Grid x:Name="FolderTabHost" Panel.ZIndex="3" Background="#101114" ClipToBounds="True" Visibility="Collapsed" />

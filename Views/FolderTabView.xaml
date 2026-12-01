@@ -445,6 +445,10 @@
                         <MenuItem Header="コピー"
                                   InputGestureText="Ctrl+C"
                                   Click="CopyMenuItem_Click" />
+                        <MenuItem Header="パスをコピー"
+                                  Tag="item-copy-path"
+                                  Click="CopyItemPathMenuItem_Click"
+                                  Visibility="Collapsed" />
                         <MenuItem Header="切り取り"
                                   InputGestureText="Ctrl+X"
                                   Click="CutMenuItem_Click" />
@@ -681,6 +685,10 @@
                                                 <MenuItem Header="コピー"
                                                           InputGestureText="Ctrl+C"
                                                           Click="CopyMenuItem_Click" />
+                                                 <MenuItem Header="パスをコピー"
+                                                           Tag="item-copy-path"
+                                                           Click="CopyItemPathMenuItem_Click"
+                                                           Visibility="Collapsed" />
                                                 <MenuItem Header="切り取り"
                                                           InputGestureText="Ctrl+X"
                                                           Click="CutMenuItem_Click" />

@@ -192,7 +192,6 @@ public partial class MainWindow : Window, INotifyPropertyChanged, ILinkPreviewHo
     private readonly ReadabilityController _readabilityController = new();
     private readonly DownloadPolicy _downloadPolicy = new();
     private readonly DownloadPathResolver _downloadPathResolver = new();
-    private readonly DownloadStore _downloadStore = new();
     private readonly DownloadService _downloadService;
 
     private readonly LinkCopyService _linkCopyService;
@@ -622,18 +621,15 @@ public partial class MainWindow : Window, INotifyPropertyChanged, ILinkPreviewHo
         WebHost.LayoutUpdated += WebHost_LayoutUpdated;
         UpdateWindowFocusIndicator();
         InitializeCommandPalette();
-        _downloadService = new DownloadService(
-            _downloadStore,
-            _downloadPolicy,
-            Dispatcher,
-            persistHistory: !_isPrivateWindow);
+        _downloadService = ((App)Application.Current).GetDownloadService(_isPrivateWindow);
 
         _downloadShelfController = new DownloadShelfController(
             _downloadService,
             new DownloadShelfElements(DownloadKindFilterBox, DownloadSearchBox, DownloadList, DownloadsButton, DownloadShelfPopup,
                 DownloadsButtonText, DownloadsButtonProgress, DownloadStateFilterBox),
             () => _settings.Downloads,
-            QueueDownloadUiUpdate);
+            QueueDownloadUiUpdate,
+            _workspaceWindowId);
         _downloadShelfController.Initialize();
         ComponentDispatcher.ThreadFilterMessage += ComponentDispatcher_ThreadFilterMessage;
         Closed += (_, _) => RunWindowClosedSteps(
@@ -2236,7 +2232,7 @@ public partial class MainWindow : Window, INotifyPropertyChanged, ILinkPreviewHo
         }
 
         var shutdownContext = _pendingWindowShutdownContext ??= CaptureWindowShutdownContext();
-        if (!_externalDownloadShutdownCompleted && _downloadService.HasActiveExternalDownloads)
+        if (!_externalDownloadShutdownCompleted && _downloadService.HasActiveExternalDownloadsForWindow(_workspaceWindowId))
         {
             e.Cancel = true;
             if (_externalDownloadShutdownStarted)
@@ -2248,7 +2244,7 @@ public partial class MainWindow : Window, INotifyPropertyChanged, ILinkPreviewHo
             SetStatus("ダウンロード停止処理中（途中までのファイルを確定しています）", autoClear: false);
             try
             {
-                await _downloadService.StopActiveExternalDownloadsForShutdownAsync();
+                await _downloadService.StopActiveExternalDownloadsForShutdownAsync(_workspaceWindowId);
             }
             finally
             {
@@ -2460,16 +2456,17 @@ public partial class MainWindow : Window, INotifyPropertyChanged, ILinkPreviewHo
         targets.Add(new("bookmarks", "ブックマーク", () => applyBookmarkManagerChanges
             ? FlushBookmarksBeforeCloseAsync(closingWindows)
             : App.Bookmarks.FlushAsync()));
-        foreach (var window in closingWindows.Where(static window => window._downloadService.HasActiveExternalDownloads))
+        foreach (var window in closingWindows.Where(static window =>
+                     window._downloadService.HasActiveExternalDownloadsForWindow(window._workspaceWindowId)))
             targets.Add(new($"download-stop-{window._sessionWindowId}", $"Window {window._workspaceWindowIndex} のダウンロード確定", async () =>
             {
-                if (!await window._downloadService.StopActiveExternalDownloadsForShutdownAsync())
+                if (!await window._downloadService.StopActiveExternalDownloadsForShutdownAsync(window._workspaceWindowId))
                     throw new IOException("ダウンロード停止処理が完了していません。");
             }));
         var pendingSettingsApplication = s_settingsApplicationQueue.CapturePending();
         if (pendingSettingsApplication != Task.CompletedTask)
             targets.Add(new("settings-application", "設定の適用", () => pendingSettingsApplication));
-        if (closingWindows.Any(static window => !window._isPrivateWindow))
+        if (closingWindows.FirstOrDefault(static window => !window._isPrivateWindow) is { } normalWindow)
         {
             var settingsOwner = saveSettings
                 ? closingWindows.FirstOrDefault(static window => !window._isPrivateWindow && window._persistSession)
@@ -2505,9 +2502,8 @@ public partial class MainWindow : Window, INotifyPropertyChanged, ILinkPreviewHo
             }));
             targets.Add(new("recent-items", "最近使った項目", () => App.RecentItems.FlushAsync()));
             targets.Add(new("browsing-history", "閲覧履歴", () => App.BrowsingHistory.FlushAsync()));
-            foreach (var window in closingWindows.Where(static window => !window._isPrivateWindow))
-                targets.Add(new($"downloads-{window._sessionWindowId}", $"Window {window._workspaceWindowIndex} のダウンロード履歴",
-                    () => Task.Run(window._downloadService.CaptureHistorySaveOperation())));
+            targets.Add(new("downloads", "ダウンロード履歴",
+                () => Task.Run(normalWindow._downloadService.CaptureHistorySaveOperation())));
         }
 
         // 入力だけを一時停止し、WPFのIsEnabledは変えない。保存失敗時も表示と操作状態を元へ戻す。
@@ -7027,7 +7023,8 @@ public partial class MainWindow : Window, INotifyPropertyChanged, ILinkPreviewHo
             operation,
             selectedPath,
             safety,
-            tab.ContainerProfileId);
+            tab.ContainerProfileId,
+            _workspaceWindowId);
         _downloadShelfController?.Refresh();
         UpdateDownloadsButtonState();
         OpenDownloadShelfForStart();
