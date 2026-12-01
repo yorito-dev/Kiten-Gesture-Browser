@@ -811,20 +811,31 @@ public partial class FolderTabView : UserControl, IDisposable, IFolderTabFileDro
     }
 
     private void CopyCurrentPathMenuItem_Click(object sender, RoutedEventArgs e)
+        => CopyPathToClipboard(CurrentPath, "現在のパス");
+
+    private void CopyItemPathMenuItem_Click(object sender, RoutedEventArgs e)
     {
-        if (string.IsNullOrWhiteSpace(CurrentPath))
+        if (sender is MenuItem { DataContext: FolderTabItemViewModel { IsDirectory: false } item })
+        {
+            CopyPathToClipboard(item.FullPath, "ファイルのパス");
+        }
+    }
+
+    private void CopyPathToClipboard(string path, string pathLabel)
+    {
+        if (string.IsNullOrWhiteSpace(path))
         {
             return;
         }
 
         try
         {
-            Clipboard.SetText(CurrentPath);
-            ShowOperationStatus("現在のパスをコピーしました。");
+            Clipboard.SetText(path);
+            ShowOperationStatus($"{pathLabel}をコピーしました。");
         }
         catch (Exception ex) when (IsExpectedClipboardException(ex))
         {
-            ShowMessage("現在のパスをコピーできませんでした: " + ex.Message);
+            ShowMessage($"{pathLabel}をコピーできませんでした: {ex.Message}");
         }
     }
 
@@ -2948,6 +2959,15 @@ public partial class FolderTabView : UserControl, IDisposable, IFolderTabFileDro
             "folder-open-new-split",
             isDirectory && mode == FolderTabSplitOpenMode.NewSplit);
         SetMenuItemVisibility(menu, "folder-open-separator", isDirectory);
+
+        if (FindMenuItem(menu, "item-copy-path") is { } copyPathItem)
+        {
+            // 詳細表示で複数選択中でも、右クリックした行を使う。
+            copyPathItem.DataContext = menu.PlacementTarget is DataGrid grid ? grid.CurrentItem : menu.DataContext;
+            copyPathItem.Visibility = copyPathItem.DataContext is FolderTabItemViewModel { IsDirectory: false }
+                ? Visibility.Visible
+                : Visibility.Collapsed;
+        }
     }
 
     private void BlankContextMenu_Opened(object sender, RoutedEventArgs e)

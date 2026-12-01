@@ -1,3 +1,4 @@
+using System.Runtime.InteropServices;
 using System.Text.Json;
 using System.Threading;
 using System.Windows;
@@ -606,7 +607,7 @@ public partial class MainWindow : IPageGestureVisualHost, INativeWebGestureHost
     private void HandleSuperDragMessage(BrowserTab sourceTab, CoreWebView2WebMessageReceivedEventArgs args, JsonElement message)
     {
         if (_isClosingWindow || !ReferenceEquals(ActiveTab, sourceTab) || !_tabs.Contains(sourceTab)
-            || sourceTab.IsLoading || GetTabGestureHostWebMessageToken(sourceTab) is null
+            || sourceTab.IsLoading || GetTabGestureHostWebMessageToken(sourceTab) is not { } webMessageToken
             || GetTabWebView(sourceTab)?.CoreWebView2 is not { } core)
         {
             _superDragCoordinator.Cancel(sourceTab.Id);
@@ -615,6 +616,13 @@ public partial class MainWindow : IPageGestureVisualHost, INativeWebGestureHost
         var superDrag = SuperDragSettingsProfile.Normalize(_settings.SuperDrag);
         var operation = _superDragCoordinator.Receive(sourceTab.Id, core, core.Source, args.Source, message, superDrag);
         if (operation is null) return;
+        if (operation is { Kind: "image", Action: "DownloadImage" })
+        {
+            var requestId = message.GetProperty("requestId").GetString();
+            var script = $"window.__tabBrowserGestureHostDownloadImage?.({JsonSerializer.Serialize(webMessageToken)}, {JsonSerializer.Serialize(requestId)})";
+            _windowTaskSupervisor.TryRun("super-drag-image-download", token => RequestSuperDragImageDownloadAsync(sourceTab, core, script, token));
+            return;
+        }
         if (operation.Action == "Copy")
         {
             if (operation.Kind == "text") CopySelectedText(operation.Value);
@@ -674,6 +682,24 @@ public partial class MainWindow : IPageGestureVisualHost, INativeWebGestureHost
             return;
         }
         OpenSuperDragNavigation(sourceTab, navigation);
+    }
+
+    private async Task RequestSuperDragImageDownloadAsync(BrowserTab tab, CoreWebView2 core, string script, CancellationToken token)
+    {
+        if (token.IsCancellationRequested) return;
+        string? result = null;
+        try
+        {
+            result = await WebViewUserGestureScriptService.ExecuteAsync(core, script).WaitAsync(token);
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or COMException)
+        {
+            // 破棄やページ切り替え中は、ダウンロードを要求できない。
+        }
+
+        if (result != "true" && !token.IsCancellationRequested && !_isClosingWindow
+            && ReferenceEquals(ActiveTab, tab) && ReferenceEquals(GetTabWebView(tab)?.CoreWebView2, core))
+            SetStatus("画像をダウンロードできませんでした", autoClear: true);
     }
 
     private void OpenSuperDragNavigation(BrowserTab sourceTab, SuperDragNavigation navigation)

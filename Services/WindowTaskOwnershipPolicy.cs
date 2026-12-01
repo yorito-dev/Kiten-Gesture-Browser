@@ -62,6 +62,7 @@ internal static class WindowTaskOwnershipPolicy
         Drain("split-youtube-control-panel-refresh-delays"),
         Drain("startup-selected-tab-activation"),
 
+        Drain("super-drag-image-download"),
         Drain("tab-audio-pan-apply"),
         Drain("tab-audio-pan-close-reset"),
         Drain("tab-audio-pan-diagnostic-write"),

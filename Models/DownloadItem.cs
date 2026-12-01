@@ -62,6 +62,8 @@ public sealed class DownloadItem : INotifyPropertyChanged
 
     public Guid Id { get; set; } = Guid.NewGuid();
 
+    internal Guid? OwnerWindowId { get; init; }
+
     public string SourceUrl
     {
         get => _sourceUrl;

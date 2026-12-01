@@ -23,19 +23,29 @@ public sealed record ReleaseInformationSnapshot(
     string DotNetRuntimeVersion,
     string WebView2RuntimeVersion)
 {
-    public IReadOnlyList<ReleaseInformationField> Fields =>
-    [
-        new("製品名", Build.ProductName),
-        new("公開版番号", Build.PublicVersion),
-        new("ソースSHA", Build.SourceCommit),
-        new("公開区分", Build.ReleaseClass),
-        new("実行チャンネル", Channel),
-        new("ビルド状態", Build.BuildVerification),
-        new("実行アーキテクチャ", ProcessArchitecture),
-        new("Windows", WindowsVersion),
-        new(".NET Runtime", DotNetRuntimeVersion),
-        new("WebView2 Runtime", WebView2RuntimeVersion)
-    ];
+    public IReadOnlyList<ReleaseInformationField> Fields
+    {
+        get
+        {
+            var isPersonalStable = Build.ReleaseClass == ReleaseInformationService.PersonalStableReleaseClass;
+            ReleaseInformationField[] versionFields = isPersonalStable
+                ? []
+                : [new("公開版番号", Build.PublicVersion)];
+            return
+            [
+                new("製品名", Build.ProductName),
+                ..versionFields,
+                new("ソースSHA", Build.SourceCommit),
+                new(isPersonalStable ? "版の種類" : "公開区分", isPersonalStable ? "個人常用版" : Build.ReleaseClass),
+                new("実行チャンネル", Channel),
+                new("ビルド状態", Build.BuildVerification),
+                new("実行アーキテクチャ", ProcessArchitecture),
+                new("Windows", WindowsVersion),
+                new(".NET Runtime", DotNetRuntimeVersion),
+                new("WebView2 Runtime", WebView2RuntimeVersion)
+            ];
+        }
+    }
 
     public string FormatForClipboard()
     {
@@ -51,6 +61,8 @@ public sealed record ReleaseInformationActionResult(bool Succeeded, string Messa
 public sealed class ReleaseInformationService
 {
     internal const string UnknownValue = "未取得";
+    internal const string PersonalStableReleaseClass = "PersonalStable";
+    internal const string UnverifiedPersonalBuildMessage = "ビルド検証未実施（未コミット変更を含む可能性）";
     internal const string UnverifiedBuildMessage = "公開検証未実施（未コミット変更を含む可能性）";
     internal const string DirtyBuildMessage = "未コミット変更を含む開発ビルド";
     internal const string VerifiedCleanBuildMessage = "検証済みビルド";
@@ -122,7 +134,8 @@ public sealed class ReleaseInformationService
 
         var releaseClass = GetMetadata(metadata, ReleaseClassMetadataName);
         if (!string.Equals(releaseClass, "Preview", StringComparison.Ordinal)
-            && !string.Equals(releaseClass, "Stable", StringComparison.Ordinal))
+            && !string.Equals(releaseClass, "Stable", StringComparison.Ordinal)
+            && !string.Equals(releaseClass, PersonalStableReleaseClass, StringComparison.Ordinal))
         {
             releaseClass = UnknownValue;
         }
@@ -133,7 +146,8 @@ public sealed class ReleaseInformationService
             ?? UnknownValue;
         var verification = FormatBuildVerification(
             GetMetadata(metadata, BuildVerificationMetadataName),
-            sourceCommit != UnknownValue);
+            sourceCommit != UnknownValue,
+            releaseClass == PersonalStableReleaseClass);
 
         return new ReleaseBuildInformation(
             NormalizeScalar(productName, maximumLength: 100),
@@ -252,12 +266,13 @@ public sealed class ReleaseInformationService
         return metadata.TryGetValue(name, out var value) ? value : null;
     }
 
-    private static string FormatBuildVerification(string? value, bool hasKnownSourceCommit)
+    private static string FormatBuildVerification(string? value, bool hasKnownSourceCommit, bool isPersonalStable)
     {
         return value?.Trim().ToLowerInvariant() switch
         {
             "verified-clean" when hasKnownSourceCommit => VerifiedCleanBuildMessage,
             "dirty" => DirtyBuildMessage,
+            _ when isPersonalStable => UnverifiedPersonalBuildMessage,
             _ => UnverifiedBuildMessage
         };
     }

@@ -43,6 +43,10 @@ public sealed class SuperDragSearchProvider
 
 public static class SuperDragSettingsProfile
 {
+    private static readonly IReadOnlyList<SuperDragActionOption> UrlActions = Array.AsReadOnly<SuperDragActionOption>(
+        [new("None", "何もしない"), new("Foreground", "前面タブで開く"), new("Background", "裏タブで開く"),
+            new("Copy", "URLをコピー"), new("NewWindow", "新しいウィンドウで開く")]);
+
     public static IReadOnlyList<SuperDragActionOption> Routes { get; } = Array.AsReadOnly<SuperDragActionOption>(
     [new("up", "↑ 上"), new("right", "→ 右"), new("down", "↓ 下"), new("left", "← 左"),
         new("upRight", "↑→"), new("upLeft", "↑←"), new("rightUp", "→↑"), new("rightDown", "→↓"),
@@ -94,10 +98,11 @@ public static class SuperDragSettingsProfile
             new("OpenUrlForeground", "選択したURLを開く（前面タブ）"), new("OpenUrlBackground", "選択したURLを開く（裏タブ）"),
             new("ChooseSearchForeground", "検索先を選ぶ（前面タブ）"), new("ChooseSearchBackground", "検索先を選ぶ（裏タブ）")]
         : kind == "link"
-        ? [.. GetActions("image"), new("SplitRight", "右側に分割表示で開く"),
+        ? [.. UrlActions, new("SplitRight", "右側に分割表示で開く"),
             new("SplitBottom", "下側に分割表示で開く"), new("CopyMarkdown", "リンクをMarkdown形式でコピー")]
-        : [new("None", "何もしない"), new("Foreground", "前面タブで開く"),
-            new("Background", "裏タブで開く"), new("Copy", "URLをコピー"), new("NewWindow", "新しいウィンドウで開く")];
+        : kind == "image"
+        ? [.. UrlActions, new("DownloadImage", "画像をダウンロード")]
+        : UrlActions;
         if (kind != "text" || providers is null) return builtIn;
         // 編集途中のURLが未完成でも、既存の選択は失わない。実行・保存時は別途検証する。
         return [.. builtIn, .. providers.Where(pair => Guid.TryParseExact(pair.Key, "N", out _) && pair.Value is not null)

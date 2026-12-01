@@ -1,11 +1,11 @@
 {
   "schemaVersion": 1,
   "kind": "public-source-snapshot",
-  "created": "2026-11-28",
-  "sourceSnapshotVersion": "0.2.0-preview.3",
-  "upstreamCommit": "21ef234ee748d0f21ba6aec3467d2596f75d43d3",
-  "upstreamTree": "92f5a8dc7a512c8ab1d2d1d080d27c29a26515e6",
-  "exportedFromCommit": "21ef234ee748d0f21ba6aec3467d2596f75d43d3",
+  "created": "2026-12-01",
+  "sourceSnapshotVersion": "0.2.0-preview.4",
+  "upstreamCommit": "3f4987b248d0d5ef825be8487529a53a731aa994",
+  "upstreamTree": "5bc27e6a7f0c56bdad5434b6810577a5b04ff13c",
+  "exportedFromCommit": "3f4987b248d0d5ef825be8487529a53a731aa994",
   "upstreamBindingVerified": true,
   "projectChanges": "公開専用に整理。実際の公開用パッケージ版・出力metadata・XAML不足検査は維持。",
   "csharpExport": "公開構成で有効な430ファイルを既存生成器で変換し、有効トークンを全比較。",
@@ -66,6 +66,9 @@
     "YouTubeMiniPlayerWebDragServiceTests",
     "YouTubeMiniPlayerWebMessageServiceTests"
   ],
+  "excludedInternalFixtureMethods": [
+    "RestorePlanReportsExecutableSettingsChangesWithoutExposingValues"
+  ],
   "testSupportFiles": [
     "Tests/TabBrowser.Tests/AssemblyInfo.cs"
   ],
@@ -85,21 +88,21 @@
   "realPlaybackTested": false,
   "extendedStabilityTested": false,
   "releasePackage": {
-    "version": "0.2.0-preview.3",
-    "sourceCommit": "21ef234ee748d0f21ba6aec3467d2596f75d43d3",
-    "sourceTree": "92f5a8dc7a512c8ab1d2d1d080d27c29a26515e6",
-    "archiveFile": "Kiten-Gesture-Browser-0.2.0-preview.3-win-x64.zip",
-    "archiveSha256": "915ee231d4ecd672f4d27baf39dc194b4b96772537fe8cc0261bd6c1d5c62db6",
-    "manifestSha256": "cb14af2267b127ef61d4621849d803ec2b8eb195a71582cd327e9b9d53e423a6",
+    "version": "0.2.0-preview.4",
+    "sourceCommit": "3f4987b248d0d5ef825be8487529a53a731aa994",
+    "sourceTree": "5bc27e6a7f0c56bdad5434b6810577a5b04ff13c",
+    "archiveFile": "Kiten-Gesture-Browser-0.2.0-preview.4-win-x64.zip",
+    "archiveSha256": "c85bc99c030b7cac6317ce5fa801aa4b51c3b76adb28ac069cb4729029b37fdc",
+    "manifestSha256": "cf43b53cbf2cdeaf0f727eb9591630184e9758bacb52c1b8e9478c0564436bcc",
     "packageFiles": 431,
     "signingStatus": "unsigned",
-    "managementTestCases": 7464,
-    "managementBrowserTestCases": 403,
+    "managementTestCases": 7476,
+    "managementBrowserTestCases": 413,
     "settingsCompatibilityCases": 51,
     "mediaElementNonGuiCases": 24
   },
-  "unitTestCases": 1626,
-  "browserTestCases": 397,
+  "unitTestCases": 1627,
+  "browserTestCases": 407,
   "dataToolBuildVerified": true,
   "buildVerification": "verified-clean"
 }

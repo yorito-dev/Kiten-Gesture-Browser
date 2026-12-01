@@ -15,7 +15,7 @@ function createSuperDragHost(config = {}, linkText = '架空 [リンク]', label
             if (selector.includes('input') && this.protectedTarget) return this;
             if (selector === '#bookmarkList [data-bookmark-id]' && this.kind === 'bookmark') return this;
             if (selector === 'a[href]' && this.kind === 'link') return { href: 'https://target.invalid/a', textContent: linkText };
-            if (selector === 'img' && this.kind === 'image') return { currentSrc: 'https://target.invalid/image.png' };
+            if (selector === 'img' && this.kind === 'image') return { currentSrc: 'https://target.invalid/image.png', naturalWidth: 80, isConnected: true };
             if (selector.includes(',a[href]') && this.kind === 'link') return this;
             return null;
         }
@@ -198,9 +198,60 @@ test('スーパードラッグ: 認証済み設定更新で途中の要求を取
     h.emit('drop', { screenX: 160 }); assert.equal(h.drops().length, 0);
 });
 
+test('スーパードラッグ: 画像保存は本人のdropを1回だけ使い、配信元の取得拒否では保存しない', async () => {
+    const h = createSuperDragHost({ Image: { Right: 'DownloadImage' } });
+    const requested = [], clicked = [], revoked = [];
+    h.context.URL = class extends URL {
+        static createObjectURL() { return 'blob:https://example.invalid/fixture'; }
+        static revokeObjectURL(url) { revoked.push(url); }
+    };
+    h.context.AbortSignal = AbortSignal;
+    h.context.setTimeout = callback => callback();
+    h.context.document.createElement = () => ({ click() { clicked.push([this.href, this.download]); } });
+    h.context.fetch = async url => {
+        requested.push(url);
+        return new Response('fixture', { headers: { 'Content-Type': 'image/png' } });
+    };
+    const download = h.context.__tabBrowserGestureHostDownloadImage;
+    assert.equal(await download('fixture-token', 'missing'), false);
+    h.start('image'); h.emit('drop', { screenX: 160 }); h.emit('dragend');
+    const first = h.drops().at(-1).requestId;
+    assert.equal(await download('wrong-token', first), false);
+    assert.equal(await download('fixture-token', first), true);
+    assert.equal(await download('fixture-token', first), false);
+    assert.deepEqual(requested, ['https://target.invalid/image.png']);
+    assert.deepEqual(clicked, [['blob:https://example.invalid/fixture', 'image.png']]);
+    assert.deepEqual(revoked, ['blob:https://example.invalid/fixture']);
+
+    h.context.fetch = async () => { throw new TypeError('fixture CORS denial'); };
+    h.start('image'); h.emit('drop', { screenX: 160 });
+    assert.equal(await download('fixture-token', h.drops().at(-1).requestId), false);
+    assert.equal(clicked.length, 1);
+});
+
+for (const scenario of ['download', 'short', 'other-direction', 'escape', 'protected', 'pointercancel', 'native']) {
+    test(`スーパードラッグ: ネイティブドラッグが始まらない画像の左操作 ${scenario}`, () => {
+        const h = createSuperDragHost({ Image: { Right: 'DownloadImage', Down: 'Copy' } }, '', { image: { DownloadImage: '画像をダウンロード' } });
+        const pointer = { isPrimary: true, pointerId: 1, pointerType: 'mouse', button: 0 };
+        h.emit('pointerdown', { ...pointer, target: new h.Element('image'), buttons: 1 });
+        if (scenario === 'escape') h.emit('keydown', { key: 'Escape' });
+        if (scenario === 'pointercancel') h.emit('pointercancel', pointer);
+        if (scenario === 'native') { h.start('image'); h.emit('dragover', { screenX: 160 }); }
+        const end = { ...pointer, screenX: scenario === 'short' ? 110 : scenario === 'other-direction' ? 100 : 160,
+            screenY: scenario === 'other-direction' ? 160 : 100, target: new h.Element('body', scenario === 'protected') };
+        assert.equal(h.emit('pointermove', { ...end, buttons: 1 }).defaultPrevented, false);
+        if (scenario === 'download') assert.match(h.hints.at(-1).textContent, /→ 画像をダウンロード/);
+        h.emit('pointerup', { ...end, buttons: 0 });
+        if (scenario === 'native') h.emit('drop', { screenX: 160 });
+        assert.equal(h.drops().length, ['download', 'native'].includes(scenario) ? 1 : 0);
+        const click = h.emit('click', { ...pointer, stopImmediatePropagation() {} });
+        assert.equal(click.defaultPrevented, scenario === 'download');
+    });
+}
+
 test('スーパードラッグ: 実Chromeのネイティブドラッグ経路とページ側の優先', { timeout: 60000 }, async t => {
     const { spawn } = require('node:child_process');
-    const { mkdtemp, rm } = require('node:fs/promises');
+    const { mkdtemp, readFile, readdir, rm } = require('node:fs/promises');
     const { join } = require('node:path');
     const { tmpdir } = require('node:os');
     const { once } = require('node:events');
@@ -229,7 +280,7 @@ test('スーパードラッグ: 実Chromeのネイティブドラッグ経路と
         'Google/Chrome/Application/chrome.exe'), ['--headless=new', '--no-first-run', '--no-default-browser-check',
         '--disable-background-networking', '--disable-extensions', '--remote-debugging-port=0', `--user-data-dir=${profile}`, 'about:blank'],
         { windowsHide: true, stdio: ['ignore', 'ignore', 'pipe'] });
-    let socket, sessionId, nextId = 0, intercepted;
+    let socket, sessionId, nextId = 0, intercepted, downloadCompleted;
     const pending = new Map();
     const call = (method, params = {}, session = sessionId) => new Promise((resolve, reject) => {
         const id = ++nextId, timeout = setTimeout(() => { pending.delete(id); reject(new Error(method + ': timeout')); }, 10000);
@@ -245,6 +296,7 @@ test('スーパードラッグ: 実Chromeのネイティブドラッグ経路と
         socket.addEventListener('message', event => {
             const data = JSON.parse(event.data);
             if (data.method === 'Input.dragIntercepted') intercepted?.(data.params.data);
+            if (data.method === 'Browser.downloadProgress' && data.params.state === 'completed') downloadCompleted?.();
             const request = pending.get(data.id); if (!request) return;
             pending.delete(data.id); clearTimeout(request.timeout);
             if (data.error) request.reject(new Error(JSON.stringify(data.error))); else request.resolve(data.result);
@@ -292,6 +344,68 @@ test('スーパードラッグ: 実Chromeのネイティブドラッグ経路と
             const result = await drag('linkedImage', 300, 42);
             const drops = result.messages.filter(message => message.phase === 'drop');
             assert.equal(drops.length, 1, JSON.stringify(result)); assert.equal(drops[0].kind, 'link');
+        });
+        await t.test('画像のネイティブdropから同一オリジンの画像ファイルを保存する', async () => {
+            const downloadPath = join(profile, 'downloads');
+            await call('Browser.setDownloadBehavior', { behavior: 'allow', downloadPath, eventsEnabled: true }, null);
+            const imageConfig = { ...config, superDrag: { ...config.superDrag, Image: { ...config.superDrag.Image, Right: 'DownloadImage' } } };
+            await evaluate(`__tabBrowserGestureHostUpdate(${JSON.stringify(imageConfig)}, [], 'fixture-token')`);
+            let timeout;
+            try {
+                const result = await drag('image', 300, 242);
+                const drop = result.messages.find(message => message.phase === 'drop');
+                assert.equal(drop?.kind, 'image');
+                const completed = new Promise(resolve => { downloadCompleted = () => resolve(true); timeout = setTimeout(() => resolve(false), 5000); });
+                const response = await call('Runtime.evaluate', { expression: `__tabBrowserGestureHostDownloadImage('fixture-token',${JSON.stringify(drop.requestId)})`,
+                    returnByValue: true, awaitPromise: true, userGesture: true });
+                assert.equal(response.result.value, true, JSON.stringify(response.exceptionDetails));
+                assert.equal(await completed, true, '画像のダウンロードが完了していない');
+                const files = await readdir(downloadPath);
+                assert.equal(files.length, 1);
+                assert.match(await readFile(join(downloadPath, files[0]), 'utf8'), /<svg xmlns=/);
+            } finally {
+                clearTimeout(timeout); downloadCompleted = null;
+                await evaluate(`__tabBrowserGestureHostUpdate(${JSON.stringify(config)}, [], 'fixture-token')`);
+            }
+        });
+        await t.test('ドラッグを禁止した画像も左操作で保存できる', async () => {
+            const downloadPath = join(profile, 'pointer-downloads');
+            await call('Browser.setDownloadBehavior', { behavior: 'allow', downloadPath, eventsEnabled: true }, null);
+            await call('Input.setInterceptDrags', { enabled: false });
+            const imageConfig = { ...config, superDrag: { ...config.superDrag, Image: { ...config.superDrag.Image, Right: 'DownloadImage' } },
+                superDragLabels: { image: { DownloadImage: '画像をダウンロード' } } };
+            await evaluate(`__tabBrowserGestureHostUpdate(${JSON.stringify(imageConfig)}, [], 'fixture-token');`);
+            let timeout;
+            try {
+                for (const disabledByAttribute of [true, false]) {
+                    await evaluate(`dragMessages=[];{const image=document.getElementById('image');`
+                        + `image.removeAttribute('draggable');image.removeAttribute('ondragstart');`
+                        + `image.${disabledByAttribute ? 'setAttribute("draggable","false")' : 'setAttribute("ondragstart","event.preventDefault()")'};}`);
+                    await call('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 40, y: 242 });
+                    await call('Input.dispatchMouseEvent', { type: 'mousePressed', x: 40, y: 242, button: 'left', buttons: 1, clickCount: 1 });
+                    await call('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 160, y: 242, button: 'left', buttons: 1 });
+                    assert.match(await evaluate('document.documentElement.lastElementChild.textContent'), /^→ 画像をダウンロード$/,
+                        disabledByAttribute ? 'draggable=false' : 'dragstartでキャンセル');
+                    await call('Input.dispatchMouseEvent', { type: 'mouseReleased', x: 160, y: 242, button: 'left', buttons: 0, clickCount: 1 });
+                    const drops = await evaluate('dragMessages.filter(message=>message.phase==="drop")');
+                    assert.equal(drops.length, 1);
+                    assert.equal(drops[0].kind, 'image');
+                    if (!disabledByAttribute) continue;
+                    const completed = new Promise(resolve => { downloadCompleted = () => resolve(true); timeout = setTimeout(() => resolve(false), 5000); });
+                    const response = await call('Runtime.evaluate', { expression: `__tabBrowserGestureHostDownloadImage('fixture-token',${JSON.stringify(drops[0].requestId)})`,
+                        returnByValue: true, awaitPromise: true, userGesture: true });
+                    assert.equal(response.result.value, true, JSON.stringify(response.exceptionDetails));
+                    assert.equal(await completed, true, 'ドラッグ禁止の画像のダウンロードが完了していない');
+                    const files = await readdir(downloadPath);
+                    assert.equal(files.length, 1);
+                    assert.match(await readFile(join(downloadPath, files[0]), 'utf8'), /<svg xmlns=/);
+                }
+            } finally {
+                clearTimeout(timeout); downloadCompleted = null;
+                await evaluate(`document.getElementById('image').removeAttribute('draggable');document.getElementById('image').removeAttribute('ondragstart');`
+                    + `__tabBrowserGestureHostUpdate(${JSON.stringify(config)}, [], 'fixture-token');`);
+                await call('Input.setInterceptDrags', { enabled: true });
+            }
         });
         for (const kind of ['link', 'text', 'image']) await t.test('L字のネイティブdrop ' + kind, async () => {
             const result = await drag(kind, 300, 340, [{ x: 300, y: { link: 42, text: 142, image: 242 }[kind] }]);

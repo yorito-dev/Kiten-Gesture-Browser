@@ -21,6 +21,7 @@ public partial class App : Application
     private ApplicationHangWatchdog? _applicationHangWatchdog;
     private bool _isPrimaryInstance;
     private Task _privateBrowsingStartupCleanupTask = Task.CompletedTask;
+    private DownloadService? _downloads;
 
     public static StartupPerformanceTracker StartupPerformance { get; } = new();
 
@@ -31,6 +32,11 @@ public partial class App : Application
     public static RecentItemsService RecentItems { get; } = new();
 
     internal static BookmarkStateStore Bookmarks { get; } = new(new BookmarkStore(new BookmarkService()));
+
+    internal DownloadService GetDownloadService(bool isPrivateWindow)
+        => isPrivateWindow
+            ? new DownloadService(new DownloadStore(), new DownloadPolicy(), Dispatcher, persistHistory: false)
+            : _downloads ??= new DownloadService(new DownloadStore(), new DownloadPolicy(), Dispatcher);
 
     internal bool IsSystemSessionEndApproved { get; private set; }
 

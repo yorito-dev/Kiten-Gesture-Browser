@@ -1401,7 +1401,7 @@ public partial class WorkspaceOSView : UserControl, IDisposable
             payload,
             target.Id,
             point));
-        e.Effects = DragDropEffects.Move;
+        e.Effects = WorkspaceCanvasView.GetWorkspaceDropEffect(e);
         e.Handled = true;
     }
 

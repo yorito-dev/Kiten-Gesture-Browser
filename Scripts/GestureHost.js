@@ -94,6 +94,8 @@
 
             settings = normalizeSettings(nextSettings);
             commands = nextCommands instanceof MapConstructor ? nextCommands : buildCommandMap(nextCommands);
+            superDragImageDownload = null;
+            cancelSuperDragImagePointer();
             cancelSuperDrag();
             clearYouTubeContextMenuState();
         },
@@ -1445,12 +1447,18 @@
     // HTMLのネイティブドラッグを維持し、同じ文書の通常領域へ落とした場合だけ消費する。
     // screen座標はページ拡大率に依存しない画面上のDIPで、CSS座標との混在を避ける。
     let superDrag = null;
+    let superDragImageDownload = null;
+    let superDragImagePointer = null;
+    let superDragImageClickPointerId = null;
     let superDragHint = null;
     let superDragSequence = 0;
     const superDragDocumentId = Date.now().toString(36) + Math.random().toString(36).slice(2);
     const superDragProtectedTarget = "input,textarea,select,button,[contenteditable]:not([contenteditable='false']),[role='textbox'],[role='slider'],[aria-dropeffect],canvas,video,[ondrop],[ondragover],[draggable='true']";
     const superDragConfig = () => settings.superDrag;
     const superDragRead = (object, name) => object && name && (object[name] ?? object[name[0].toUpperCase() + name.slice(1)]);
+    const superDragRoutes = ["up", "right", "down", "left", "upRight", "upLeft", "rightUp", "rightDown",
+        "downRight", "downLeft", "leftUp", "leftDown"];
+    const hasSuperDragModifier = event => event.ctrlKey || event.altKey || event.shiftKey || event.metaKey;
 
     function superDragEnabled() {
         const config = superDragConfig();
@@ -1459,14 +1467,55 @@
         return !(superDragRead(config, "excludedHosts") || []).some(excluded => host === excluded || host.endsWith("." + excluded));
     }
 
+    Object.defineProperty(window, "__tabBrowserGestureHostDownloadImage", {
+        value: async function (token, requestId) {
+            const request = superDragImageDownload;
+            if (token !== __tabBrowserWebMessageToken || !request || request.id !== requestId) return false;
+            superDragImageDownload = null;
+            const isCurrent = () => !document.hidden && request.pageUrl === location.href && superDragEnabled();
+            if (!isCurrent()) return false;
+
+            let objectUrl;
+            try {
+                const image = new URL(request.url);
+                const link = document.createElement("a");
+                link.href = image.href;
+                link.download = "";
+                if (image.origin !== new URL(request.pageUrl).origin) {
+                    // 通常のdownload属性で保存できない別オリジンは、配信元が取得を許可する画像だけを保存する。
+                    const response = await fetch(image.href, { signal: AbortSignal.timeout(15000) });
+                    if (!response.ok || !/^image\//i.test(response.headers.get("Content-Type") || "")) return false;
+                    const blob = await response.blob();
+                    if (!isCurrent()) return false;
+                    objectUrl = URL.createObjectURL(blob);
+                    link.href = objectUrl;
+                    link.download = image.pathname.split("/").pop() || "image";
+                }
+                link.click();
+                return true;
+            } catch {
+                return false;
+            } finally {
+                // 保存先の確認に入るまで、一時URLをWebView2が取得できるようにする。
+                if (objectUrl) setTimeout(() => URL.revokeObjectURL(objectUrl), 60000);
+            }
+        },
+        writable: false,
+        configurable: false
+    });
+
     function cancelSuperDrag(notify = true) {
         if (superDrag && notify !== false) postMessage({ type: "superDrag", phase: "cancel" });
         superDrag = null;
+        if (!superDragImagePointer) clearSuperDragHint();
+    }
+
+    function clearSuperDragHint() {
         superDragHint?.remove();
         superDragHint = null;
     }
 
-    function superDragDirection(event) {
+    function superDragDirection(event, drag) {
         const point = { x: event.screenX, y: event.screenY };
         const direction = (x, y, minimum) => {
             if (Math.hypot(x, y) < minimum) return "";
@@ -1475,27 +1524,27 @@
             return "";
         };
         const horizontal = value => value === "left" || value === "right";
-        const route = superDrag.route;
-        if (superDrag.invalid) return "invalid";
+        const route = drag.route;
+        if (drag.invalid) return "invalid";
         if (!route.length) {
-            const first = direction(point.x - superDrag.x, point.y - superDrag.y, 30);
+            const first = direction(point.x - drag.x, point.y - drag.y, 30);
             if (!first) return "";
-            route.push(first); superDrag.pivot = point;
+            route.push(first); drag.pivot = point;
         } else {
             const last = route[route.length - 1];
             // 同じ方向へ十分進んだ区間だけ基準を更新し、曲がり始めの手ぶれで基準を失わない。
-            if (direction(point.x - superDrag.pivot.x, point.y - superDrag.pivot.y, 30) === last) superDrag.pivot = point;
-            const next = direction(point.x - superDrag.pivot.x, point.y - superDrag.pivot.y, 40);
+            if (direction(point.x - drag.pivot.x, point.y - drag.pivot.y, 30) === last) drag.pivot = point;
+            const next = direction(point.x - drag.pivot.x, point.y - drag.pivot.y, 40);
             if (next && next !== last) {
                 if (route.length === 1 && horizontal(last) !== horizontal(next)) {
-                    route.push(next); superDrag.pivot = point;
+                    route.push(next); drag.pivot = point;
                 } else {
-                    route.push(next); superDrag.invalid = true;
+                    route.push(next); drag.invalid = true;
                     return "invalid";
                 }
             }
         }
-        if (route.length === 1 && Math.hypot(point.x - superDrag.x, point.y - superDrag.y) < 30) return "";
+        if (route.length === 1 && Math.hypot(point.x - drag.x, point.y - drag.y) < 30) return "";
         return route.length === 1 ? route[0] : route[0] + route[1][0].toUpperCase() + route[1].slice(1);
     }
 
@@ -1503,9 +1552,9 @@
         const target = superDragTarget(event, true);
         if (!superDrag || !superDragEnabled() || event.defaultPrevented || !target
             || target.closest(superDragProtectedTarget + ",a[href]")
-            || event.ctrlKey || event.altKey || event.shiftKey || event.metaKey
+            || hasSuperDragModifier(event)
             || (event.dataTransfer && Array.from(event.dataTransfer.types).includes("Files"))) return null;
-        const direction = superDragDirection(event);
+        const direction = superDragDirection(event, superDrag);
         const action = superDragRead(superDragRead(superDragConfig(), superDrag.kind), direction);
         if (!direction) return null;
         return { direction, action: action || "None", consume: (action && action !== "None") || superDrag.route.length > 1 };
@@ -1520,10 +1569,83 @@
         return target instanceof Element ? target : target?.parentElement;
     }
 
+    function cancelSuperDragImagePointer() {
+        if (!superDragImagePointer) return;
+        superDragImagePointer = null;
+        clearSuperDragHint();
+    }
+
+    function getSuperDragImagePointerDirection(event, drag) {
+        if (!superDragEnabled() || drag.pageUrl !== location.href || hasSuperDragModifier(event)
+            || !drag.element.isConnected || (drag.element.currentSrc || drag.element.src) !== drag.value
+            || event.target?.hasPointerCapture?.(event.pointerId)) {
+            cancelSuperDragImagePointer();
+            return null;
+        }
+        const target = superDragTarget(event, true);
+        if (!target || target.closest(superDragProtectedTarget + ",a[href]")) return null;
+        const direction = superDragDirection(event, drag);
+        return superDragRead(superDragRead(superDragConfig(), "image"), direction) === "DownloadImage" ? direction : null;
+    }
+
+    // ページがネイティブのdragstartを止めた場合だけ、続く左ポインター入力で画像保存を扱う。
+    window.addEventListener("pointerdown", event => {
+        if (!event.isTrusted || !event.isPrimary || event.pointerType !== "mouse") return;
+        superDragImageClickPointerId = null;
+        cancelSuperDragImagePointer();
+        if (event.button !== 0 || event.defaultPrevented || tracking || active
+            || hasSuperDragModifier(event) || !superDragEnabled()) return;
+        const imageActions = superDragRead(superDragConfig(), "image");
+        if (!superDragRoutes.some(direction => superDragRead(imageActions, direction) === "DownloadImage")) return;
+        const target = superDragTarget(event, false);
+        if (!target || target.closest(superDragProtectedTarget + ",a[href]")) return;
+        const element = target.closest("img");
+        const value = element && (element.currentSrc || element.src);
+        if (!element?.naturalWidth || !value || value.length > 8192 || !/^https?:\/\//i.test(value)) return;
+        superDragImagePointer = { kind: "image", value, element, pointerId: event.pointerId, pageUrl: location.href,
+            x: event.screenX, y: event.screenY, route: [], pivot: null, invalid: false };
+    }, true);
+
+    window.addEventListener("pointermove", event => {
+        const drag = superDragImagePointer;
+        if (!drag || !event.isTrusted || event.pointerId !== drag.pointerId) return;
+        if (event.buttons !== 1) { cancelSuperDragImagePointer(); return; }
+        const direction = getSuperDragImagePointerDirection(event, drag);
+        if (direction) showSuperDragHint(event, drag, direction, "DownloadImage");
+        else clearSuperDragHint();
+    }, true);
+
+    window.addEventListener("pointerup", event => {
+        const drag = superDragImagePointer;
+        if (!drag || !event.isTrusted || event.pointerId !== drag.pointerId) return;
+        const direction = event.button === 0 && event.buttons === 0 && getSuperDragImagePointerDirection(event, drag);
+        cancelSuperDragImagePointer();
+        if (!direction) return;
+        cancelSuperDrag();
+        superDragImageClickPointerId = event.pointerId;
+        drag.requestId = superDragDocumentId + ":" + (++superDragSequence);
+        postMessage({ type: "superDrag", phase: "start", requestId: drag.requestId, pageUrl: drag.pageUrl });
+        postSuperDragDrop(drag, direction, "DownloadImage");
+    }, true);
+
+    window.addEventListener("pointercancel", event => {
+        if (event.isTrusted && event.pointerId === superDragImagePointer?.pointerId) cancelSuperDragImagePointer();
+    }, true);
+    window.addEventListener("pointerout", event => {
+        if (event.isTrusted && !event.relatedTarget && event.pointerId === superDragImagePointer?.pointerId) cancelSuperDragImagePointer();
+    }, true);
+    window.addEventListener("click", event => {
+        if (!event.isTrusted || superDragImageClickPointerId === null || event.pointerId !== superDragImageClickPointerId) return;
+        superDragImageClickPointerId = null;
+        event.preventDefault();
+        event.stopImmediatePropagation();
+    }, true);
+
     window.addEventListener("dragstart", event => {
+        superDragImageDownload = null;
         cancelSuperDrag();
         if (!event.isTrusted || event.defaultPrevented || tracking || active || !superDragEnabled()
-            || event.ctrlKey || event.altKey || event.shiftKey || event.metaKey) return;
+            || hasSuperDragModifier(event)) return;
         const target = superDragTarget(event, false);
         if (!target || target.closest(superDragProtectedTarget)) return;
         const link = target.closest("a[href]");
@@ -1536,8 +1658,7 @@
             kind = "text"; value = selection.toString();
         }
         if (!value || value.length > 8192 || (kind !== "text" && !/^https?:\/\//i.test(value))) return;
-        const needsLinkText = link && ["up", "right", "down", "left", "upRight", "upLeft", "rightUp", "rightDown",
-            "downRight", "downLeft", "leftUp", "leftDown"].some(direction =>
+        const needsLinkText = link && superDragRoutes.some(direction =>
             superDragRead(superDragRead(superDragConfig(), "link"), direction) === "CopyMarkdown");
         const linkText = needsLinkText ? trimLinkPreviewText(link.textContent
             || link.getAttribute?.("aria-label") || link.getAttribute?.("title")) : "";
@@ -1546,12 +1667,7 @@
         postMessage({ type: "superDrag", phase: "start", requestId: superDrag.requestId, pageUrl: location.href });
     });
 
-    window.addEventListener("dragover", event => {
-        if (!event.isTrusted) return;
-        const candidate = superDragDropAction(event);
-        if (!candidate) { superDragHint?.remove(); superDragHint = null; return; }
-        if (candidate.consume) event.preventDefault();
-        if (event.dataTransfer && candidate.consume) event.dataTransfer.dropEffect = "copy";
+    function showSuperDragHint(event, drag, direction, action) {
         if (!superDragHint) {
             superDragHint = document.createElement("div");
             superDragHint.style.cssText = "position:fixed;z-index:2147483647;pointer-events:none;background:#172333;color:#f3f4f6;border:1px solid #71b8f0;border-radius:4px;padding:6px 10px;font:13px sans-serif;max-width:260px";
@@ -1559,42 +1675,60 @@
         }
         superDragHint.style.left = Math.max(0, Math.min(event.clientX + 14, window.innerWidth - 280)) + "px";
         superDragHint.style.top = Math.max(0, Math.min(event.clientY + 18, window.innerHeight - 44)) + "px";
-        superDragHint.textContent = superDrag.route.map(direction => ({ up: "↑", right: "→", down: "↓", left: "←" })[direction]).join("")
-            + " " + (candidate.direction === "invalid" ? "対象外の経路：実行しません"
-                : candidate.action === "None" ? "未登録：実行しません"
-                : settings.superDragLabels?.[superDrag.kind]?.[candidate.action] || candidate.action);
+        superDragHint.textContent = drag.route.map(direction => ({ up: "↑", right: "→", down: "↓", left: "←" })[direction]).join("")
+            + " " + (direction === "invalid" ? "対象外の経路：実行しません"
+                : action === "None" ? "未登録：実行しません"
+                : settings.superDragLabels?.[drag.kind]?.[action] || action);
+    }
+
+    function postSuperDragDrop(drag, direction, action) {
+        if (drag.kind === "image" && action === "DownloadImage") {
+            superDragImageDownload = { id: drag.requestId, url: drag.value, pageUrl: location.href };
+        }
+        postMessage({ type: "superDrag", phase: "drop", requestId: drag.requestId,
+            pageUrl: location.href, kind: drag.kind, value: drag.value, direction,
+            ...(action === "CopyMarkdown" && drag.linkText ? { linkText: drag.linkText } : {}) });
+    }
+
+    window.addEventListener("dragover", event => {
+        if (!event.isTrusted) return;
+        cancelSuperDragImagePointer();
+        const candidate = superDragDropAction(event);
+        if (!candidate) { clearSuperDragHint(); return; }
+        if (candidate.consume) event.preventDefault();
+        if (event.dataTransfer && candidate.consume) event.dataTransfer.dropEffect = "copy";
+        showSuperDragHint(event, superDrag, candidate.direction, candidate.action);
     });
 
     window.addEventListener("drop", event => {
         if (!event.isTrusted) return;
+        cancelSuperDragImagePointer();
         const candidate = superDragDropAction(event);
         const completed = superDrag;
         if (candidate?.consume) event.preventDefault();
         const executed = candidate && candidate.direction !== "invalid" && candidate.action !== "None";
-        if (executed) {
-            postMessage({ type: "superDrag", phase: "drop", requestId: completed.requestId,
-                pageUrl: location.href, kind: completed.kind, value: completed.value, direction: candidate.direction,
-                ...(candidate.action === "CopyMarkdown" && completed.linkText ? { linkText: completed.linkText } : {}) });
-        }
+        if (executed) postSuperDragDrop(completed, candidate.direction, candidate.action);
         // 成功したdropの後始末で、ホストが開いた検索先メニューまで取消さない。
         cancelSuperDrag(!executed);
     });
     window.addEventListener("dragend", cancelSuperDrag);
     window.addEventListener("dragleave", event => {
-        if (!event.relatedTarget) { superDragHint?.remove(); superDragHint = null; }
+        if (!event.relatedTarget) clearSuperDragHint();
     });
     window.addEventListener("keydown", event => {
         if (event.key === "Escape") {
+            cancelSuperDragImagePointer();
             cancelSuperDrag();
             if (event.isTrusted) clearYouTubeContextMenuState();
         }
     }, true);
-    window.addEventListener("pagehide", () => { cancelSuperDrag(); clearYouTubeContextMenuState(); });
+    window.addEventListener("pagehide", () => { superDragImageDownload = null; cancelSuperDragImagePointer(); cancelSuperDrag(); clearYouTubeContextMenuState(); });
     document.addEventListener("visibilitychange", () => {
-        if (document.hidden) { cancelSuperDrag(); clearYouTubeContextMenuState(); }
+        if (document.hidden) { superDragImageDownload = null; cancelSuperDragImagePointer(); cancelSuperDrag(); clearYouTubeContextMenuState(); }
     });
 
     window.addEventListener("blur", function () {
+        cancelSuperDragImagePointer();
         cancelSuperDrag();
         consumedContextMenu = false;
         clearLinkHoverPreview();
